@@ -1,0 +1,506 @@
+// ---------- Prisma: V1 Launch Schema (MySQL, Int IDs, Bi-directional) ----------
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------- Enums ----------
+enum Role {
+  ADMIN
+  USER
+}
+
+enum OAuthProvider {
+  GOOGLE
+  APPLE
+}
+
+enum SubscriptionStatus {
+  ACTIVE
+  CANCELED
+  EXPIRED
+  IN_TRIAL
+  PAST_DUE
+}
+
+enum PlanInterval {
+  MONTH
+  YEAR
+}
+
+enum ContentVisibility {
+  FREE
+  PREMIUM
+}
+
+enum MediaType {
+  AUDIO
+  VIDEO
+  IMAGE
+  DOCUMENT
+}
+
+enum BroadcastType {
+  AUDIO
+  VIDEO
+  TEXT
+}
+
+enum PaymentProvider {
+  STRIPE
+  PAYPAL
+  RAZORPAY
+}
+
+enum PaymentStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+  REFUNDED
+}
+
+enum NotificationType {
+  PUSH
+  EMAIL
+  INAPP
+}
+
+enum DevicePlatform {
+  IOS
+  ANDROID
+  WEB
+}
+
+enum JournalEntryStatus {
+  ACTIVE
+  EPHEMERAL // free-tier temp notes (auto-delete after 24h)
+  DELETED
+}
+
+enum AudienceType {
+  ALL
+  FREE
+  PREMIUM
+}
+
+// ---------- Auth & Accounts ----------
+model User {
+  id           Int      @id @default(autoincrement())
+  email        String   @unique
+  passwordHash String
+  name         String?
+  role         Role     @default(USER)
+  passwordResetOtp String?
+  passwordResetExpires DateTime?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  profile       Profile?
+  authProviders AuthProvider[]
+  deviceTokens  DeviceToken[]
+  sessions      Session[]
+
+  // Commerce
+  subscriptions    Subscription[]
+  payments         Payment[]
+  promoRedemptions PromoRedemption[]
+
+  // App activity
+  journalEntries   JournalEntry[]
+  oraclePulls      OraclePull[]
+  guidanceReceipts DailyGuidanceReceipt[]
+  notifications    Notification[]
+  userMeditationActivities UserMeditationActivity[]
+
+  // Admin uploads (if ADMIN)
+  uploads Media[] @relation("UploadedMedia")
+
+  // Authoring relations (needed for bi-directional links)
+  dailyGuidanceAuthored DailyGuidance[]
+  broadcastsAuthored    Broadcast[]
+  groupSessionsCreated  GroupSession[]
+
+  // Broadcast receipts (bi-directional link)
+  broadcastReceipts BroadcastReceipt[]
+
+  // Group sessions
+  groupAttendances GroupSessionAttendance[]
+}
+
+model Profile {
+  id       Int     @id @default(autoincrement())
+  userId   Int     @unique
+  timezone String? // e.g. "Asia/Kathmandu"
+  bio      String?
+  pushEnabled Boolean @default(false)
+
+  user User @relation(fields: [userId], references: [id])
+}
+
+model AuthProvider {
+  id             Int           @id @default(autoincrement())
+  userId         Int
+  provider       OAuthProvider
+  providerUserId String
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@unique([provider, providerUserId])
+  @@index([userId])
+}
+
+model DeviceToken {
+  id         Int            @id @default(autoincrement())
+  userId     Int
+  platform   DevicePlatform
+  token      String         @unique
+  createdAt  DateTime       @default(now())
+  lastUsedAt DateTime?
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+}
+
+model Session {
+  id        Int      @id @default(autoincrement())
+  userId    Int
+  token     String   @unique
+  createdAt DateTime @default(now())
+  expiresAt DateTime
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+}
+
+// ---------- Commerce (Plans, Subs, Payments, Promo) ----------
+model SubscriptionPlan {
+  id              Int          @id @default(autoincrement())
+  name            String
+  interval        PlanInterval
+  priceCents      Int
+  currency        String       @default("USD")
+  freeTrialDays   Int?
+  isActive        Boolean      @default(true)
+  externalPriceId String? // e.g., Stripe price id
+
+  subscriptions Subscription[]
+  payments      Payment[]
+
+  @@index([interval])
+  @@index([isActive])
+}
+
+model Subscription {
+  id                     Int                @id @default(autoincrement())
+  userId                 Int
+  planId                 Int
+  status                 SubscriptionStatus
+  startedAt              DateTime           @default(now())
+  currentPeriodStart     DateTime
+  currentPeriodEnd       DateTime
+  cancelAtPeriodEnd      Boolean            @default(false)
+  externalSubscriptionId String?
+
+  user User             @relation(fields: [userId], references: [id])
+  plan SubscriptionPlan @relation(fields: [planId], references: [id])
+
+  @@index([userId])
+  @@index([planId])
+  @@index([status])
+}
+
+model Payment {
+  id                Int             @id @default(autoincrement())
+  userId            Int
+  planId            Int? // optional -> relation must be optional
+  provider          PaymentProvider
+  status            PaymentStatus
+  amountCents       Int
+  currency          String          @default("USD")
+  // Razorpay specific fields
+  razorpayOrderId   String?
+  razorpayPaymentId String?
+  razorpaySignature String?
+  createdAt         DateTime        @default(now())
+
+  user User              @relation(fields: [userId], references: [id])
+  plan SubscriptionPlan? @relation(fields: [planId], references: [id])
+
+  @@index([userId])
+  @@index([planId])
+  @@index([provider, status])
+}
+
+model PromoCode {
+  id              Int       @id @default(autoincrement())
+  code            String    @unique
+  discountPercent Int?
+  discountCents   Int?
+  maxRedemptions  Int?
+  expiresAt       DateTime?
+  isActive        Boolean   @default(true)
+  createdAt       DateTime  @default(now())
+
+  redemptions PromoRedemption[]
+}
+
+model PromoRedemption {
+  id         Int      @id @default(autoincrement())
+  promoId    Int
+  userId     Int
+  redeemedAt DateTime @default(now())
+
+  promo PromoCode @relation(fields: [promoId], references: [id])
+  user  User      @relation(fields: [userId], references: [id])
+
+  @@unique([promoId, userId])
+  @@index([userId])
+}
+
+// ---------- Media Library (for audio, images, etc) ----------
+model Media {
+  id           Int               @id @default(autoincrement())
+  type         MediaType
+  title        String
+  description  String?
+  url          String
+  durationSec  Int?
+  visibility   ContentVisibility @default(PREMIUM)
+  uploadedById Int?
+  createdAt    DateTime          @default(now())
+
+  uploadedBy User? @relation("UploadedMedia", fields: [uploadedById], references: [id])
+
+  // Backrefs
+  meditations    Meditation[]
+  broadcasts     Broadcast[]
+  cardImages     Card[]          @relation("CardImage")
+  guidanceAudios DailyGuidance[] @relation("GuidanceAudio")
+
+  @@index([visibility])
+  @@index([uploadedById])
+}
+
+// ---------- Oracle (one deck in V1, schema allows more) ----------
+model Deck {
+  id          Int     @id @default(autoincrement())
+  name        String
+  description String?
+  isActive    Boolean @default(true)
+
+  cards Card[]
+}
+
+model Card {
+  id           Int               @id @default(autoincrement())
+  deckId       Int
+  message      String // the card text
+  title        String?
+  imageMediaId Int?
+  visibility   ContentVisibility @default(FREE)
+  isActive     Boolean           @default(true)
+  createdAt    DateTime          @default(now())
+
+  deck       Deck   @relation(fields: [deckId], references: [id])
+  imageMedia Media? @relation("CardImage", fields: [imageMediaId], references: [id])
+
+  pulls OraclePull[]
+
+  @@index([deckId])
+  @@index([visibility])
+}
+
+model OraclePull {
+  id       Int      @id @default(autoincrement())
+  userId   Int
+  cardId   Int
+  pulledAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id])
+  card Card @relation(fields: [cardId], references: [id])
+
+  @@index([userId, pulledAt])
+  @@index([cardId])
+}
+
+// ---------- Daily Guidance (text + optional audio) ----------
+model DailyGuidance {
+  id           Int               @id @default(autoincrement())
+  title        String
+  message      String
+  scheduledAt  DateTime?
+  visibility   ContentVisibility @default(FREE)
+  audioMediaId Int?
+  createdById  Int?
+  isActive     Boolean           @default(true)
+  createdAt    DateTime          @default(now())
+
+  audioMedia Media?                 @relation("GuidanceAudio", fields: [audioMediaId], references: [id])
+  createdBy  User?                  @relation(fields: [createdById], references: [id])
+  receipts   DailyGuidanceReceipt[]
+
+  @@index([visibility])
+  @@index([scheduledAt])
+}
+
+model DailyGuidanceReceipt {
+  id          Int       @id @default(autoincrement())
+  guidanceId  Int
+  userId      Int
+  deliveredAt DateTime  @default(now())
+  openedAt    DateTime?
+
+  guidance DailyGuidance @relation(fields: [guidanceId], references: [id])
+  user     User          @relation(fields: [userId], references: [id])
+
+  @@unique([guidanceId, userId])
+  @@index([userId])
+}
+
+// ---------- Journaling ----------
+model JournalPrompt {
+  id         Int               @id @default(autoincrement())
+  text       String
+  visibility ContentVisibility @default(PREMIUM)
+  isActive   Boolean           @default(true)
+  scheduledAt DateTime?
+
+  entries JournalEntry[]
+
+  @@index([scheduledAt])
+}
+
+model JournalEntry {
+  id        Int                @id @default(autoincrement())
+  userId    Int
+  promptId  Int?
+  content   String
+  status    JournalEntryStatus @default(ACTIVE) // EPHEMERAL for free
+  expiresAt DateTime?
+  createdAt DateTime           @default(now())
+  updatedAt DateTime           @updatedAt
+
+  user   User           @relation(fields: [userId], references: [id])
+  prompt JournalPrompt? @relation(fields: [promptId], references: [id])
+
+  @@index([userId])
+  @@index([promptId])
+  @@index([status])
+  @@index([expiresAt])
+}
+
+// ---------- Meditations (audio) ----------
+model Meditation {
+  id             Int               @id @default(autoincrement())
+  title          String
+  description    String?
+  mediaId        Int
+  visibility     ContentVisibility @default(PREMIUM)
+  isDownloadable Boolean           @default(true)
+  isActive       Boolean           @default(true)
+
+  media Media @relation(fields: [mediaId], references: [id])
+  userMeditationActivities UserMeditationActivity[]
+
+  @@index([mediaId])
+  @@index([visibility])
+}
+
+// ---------- Broadcasts ----------
+model Broadcast {
+  id          Int           @id @default(autoincrement())
+  title       String
+  message     String?
+  type        BroadcastType @default(AUDIO)
+  mediaId     Int?
+  scheduledAt DateTime?
+  createdAt   DateTime      @default(now())
+  createdById Int?
+
+  media     Media?             @relation(fields: [mediaId], references: [id])
+  createdBy User?              @relation(fields: [createdById], references: [id])
+  receipts  BroadcastReceipt[]
+  audience AudienceType   @default(ALL)
+
+  @@index([scheduledAt])
+}
+
+model BroadcastReceipt {
+  id          Int       @id @default(autoincrement())
+  broadcastId Int
+  userId      Int
+  sentAt      DateTime  @default(now())
+  openedAt    DateTime?
+
+  broadcast Broadcast @relation(fields: [broadcastId], references: [id])
+  user      User      @relation(fields: [userId], references: [id])
+
+  @@unique([broadcastId, userId])
+  @@index([userId])
+}
+
+// ---------- Group Sessions (Zoom) ----------
+model GroupSession {
+  id            Int      @id @default(autoincrement())
+  title         String
+  description   String?
+  startTime     DateTime
+  endTime       DateTime
+  timezone      String? // e.g., "AEST"
+  zoomUrl       String
+  isPremiumOnly Boolean  @default(true)
+  createdById   Int?
+
+  createdBy User?                    @relation(fields: [createdById], references: [id])
+  attendees GroupSessionAttendance[]
+
+  @@index([startTime])
+}
+
+model GroupSessionAttendance {
+  id        Int       @id @default(autoincrement())
+  sessionId Int
+  userId    Int
+  joinedAt  DateTime?
+
+  session GroupSession @relation(fields: [sessionId], references: [id])
+  user    User         @relation(fields: [userId], references: [id])
+
+  @@unique([sessionId, userId])
+  @@index([userId])
+}
+
+// ---------- Notifications ----------
+model Notification {
+  id       Int              @id @default(autoincrement())
+  userId   Int
+  type     NotificationType
+  title    String
+  body     String
+  sentAt   DateTime         @default(now())
+  openedAt DateTime?
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+}
+
+model UserMeditationActivity {
+  id           Int      @id @default(autoincrement())
+  userId       Int
+  meditationId Int
+  completedAt  DateTime @default(now())
+
+  user       User       @relation(fields: [userId], references: [id])
+  meditation Meditation @relation(fields: [meditationId], references: [id])
+
+  @@unique([userId, meditationId])
+  @@index([userId])
+  @@index([meditationId])
+}

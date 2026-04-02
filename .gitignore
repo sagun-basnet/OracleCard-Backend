@@ -1,0 +1,5 @@
+backend-team/
+# To ignore the zip file
+backend-team.zip
+
+# To ignore the backend directory which contains a separate Git repository

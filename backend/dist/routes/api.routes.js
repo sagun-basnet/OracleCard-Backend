@@ -1,0 +1,33 @@
+"use strict";
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
+Object.defineProperty(exports, "__esModule", { value: true });
+const express_1 = require("express");
+const auth_routes_1 = __importDefault(require("./auth.routes"));
+const profile_routes_1 = __importDefault(require("./profile.routes"));
+const device_routes_1 = __importDefault(require("./device.routes"));
+const oracle_routes_1 = __importDefault(require("./oracle.routes"));
+const journal_routes_1 = __importDefault(require("./journal.routes"));
+const guidance_routes_1 = __importDefault(require("./guidance.routes"));
+const meditations_routes_1 = __importDefault(require("./meditations.routes"));
+const sessions_routes_1 = __importDefault(require("./sessions.routes"));
+const broadcasts_routes_1 = __importDefault(require("./broadcasts.routes"));
+const billing_routes_1 = __importDefault(require("./billing.routes"));
+const notifications_routes_1 = __importDefault(require("./notifications.routes"));
+const admin_routes_1 = __importDefault(require("./admin.routes"));
+const router = (0, express_1.Router)();
+router.use('/auth', auth_routes_1.default);
+router.use('/profile', profile_routes_1.default);
+router.use('/device', device_routes_1.default);
+router.use('/oracle', oracle_routes_1.default);
+router.use('/journal', journal_routes_1.default);
+router.use('/guidance', guidance_routes_1.default);
+router.use('/meditations', meditations_routes_1.default);
+router.use('/sessions', sessions_routes_1.default);
+router.use('/broadcasts', broadcasts_routes_1.default);
+router.use('/billing', billing_routes_1.default);
+router.use('/notifications', notifications_routes_1.default);
+router.use('/admin', admin_routes_1.default);
+exports.default = router;
+//# sourceMappingURL=api.routes.js.map
